@@ -14,12 +14,14 @@ if not os.path.exists(DATA_FILE):
     df_empty.to_csv(DATA_FILE, index=False, encoding="utf-8-sig")
 
 # 加载数据
+@st.cache_data(ttl=60)  # 加个缓存，提高加载速度
 def load_data():
     return pd.read_csv(DATA_FILE, encoding="utf-8-sig")
 
 # 保存数据
 def save_data(df):
     df.to_csv(DATA_FILE, index=False, encoding="utf-8-sig")
+    st.cache_data.clear()  # 保存后清除缓存，确保下次加载最新数据
 
 # -------------------------- 页面布局 --------------------------
 st.set_page_config(page_title="我的愿望清单", page_icon="🛒", layout="wide")
@@ -51,44 +53,48 @@ col4.metric("已购买总支出", f"¥{purchased_total:.2f}", delta_color="inver
 
 st.divider()
 
-# -------------------------- 2. 左侧：添加新物品 --------------------------
+# -------------------------- 2. 左侧：添加新物品（核心修改：用 form 包裹，自动清空） --------------------------
 with st.expander("➕ 添加新愿望", expanded=True):
-    col_name, col_platform = st.columns(2)
-    with col_name:
-        name = st.text_input("物品名称 *", placeholder="例如：iPhone 16 Pro")
-    with col_platform:
-        platform = st.text_input("购买平台", placeholder="例如：京东、淘宝、线下")
-    
-    col_price, col_qty, col_stage = st.columns(3)
-    with col_price:
-        price = st.number_input("单价 *", min_value=0.0, step=0.01, format="%.2f")
-    with col_qty:
-        qty = st.number_input("数量 *", min_value=1, step=1, value=1)
-    with col_stage:
-        stage = st.selectbox("购买阶段 *", ["现阶段", "短期", "长期"])
-    
-    note = st.text_area("备注（可选）", placeholder="降价提醒、目标时间等...")
-    
-    # 提交按钮
-    if st.button("添加到清单", type="primary"):
-        if not name or price <= 0:
-            st.error("请填写必填项（物品名称、单价）！")
-        else:
-            new_item = {
-                "物品名称": name,
-                "购买平台": platform,
-                "单价": price,
-                "数量": qty,
-                "单条总价": price * qty,
-                "购买阶段": stage,
-                "购买状态": False,
-                "备注": note
-            }
-            # 追加到数据并保存
-            df_new = pd.concat([df, pd.DataFrame([new_item])], ignore_index=True)
-            save_data(df_new)
-            st.success(f"已添加：{name}")
-            st.rerun()
+    # 【核心修改】在这里用 st.form 包裹所有输入框
+    with st.form("add_wish_form", clear_on_submit=True):  # clear_on_submit=True 是关键！
+        col_name, col_platform = st.columns(2)
+        with col_name:
+            name = st.text_input("物品名称 *", placeholder="例如：iPhone 16 Pro")
+        with col_platform:
+            platform = st.text_input("购买平台", placeholder="例如：京东、淘宝、线下")
+        
+        col_price, col_qty, col_stage = st.columns(3)
+        with col_price:
+            price = st.number_input("单价 *", min_value=0.0, step=0.01, format="%.2f")
+        with col_qty:
+            qty = st.number_input("数量 *", min_value=1, step=1, value=1)
+        with col_stage:
+            stage = st.selectbox("购买阶段 *", ["现阶段", "短期", "长期"])
+        
+        note = st.text_area("备注（可选）", placeholder="降价提醒、目标时间等...")
+        
+        # 【核心修改】提交按钮必须放在 form 里面，且用 st.form_submit_button
+        submitted = st.form_submit_button("添加到清单", type="primary")
+        
+        if submitted:
+            if not name or price <= 0:
+                st.error("请填写必填项（物品名称、单价）！")
+            else:
+                new_item = {
+                    "物品名称": name,
+                    "购买平台": platform,
+                    "单价": price,
+                    "数量": qty,
+                    "单条总价": price * qty,
+                    "购买阶段": stage,
+                    "购买状态": False,
+                    "备注": note
+                }
+                # 追加到数据并保存
+                df_new = pd.concat([df, pd.DataFrame([new_item])], ignore_index=True)
+                save_data(df_new)
+                st.success(f"✅ 已添加：{name}")
+                st.rerun()
 
 st.divider()
 
@@ -161,4 +167,3 @@ else:
         display_manage_tab(df[df["购买阶段"] == "短期"], "短期")
     with tab_long:
         display_manage_tab(df[df["购买阶段"] == "长期"], "长期")
-        
