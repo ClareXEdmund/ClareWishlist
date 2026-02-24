@@ -33,7 +33,6 @@ df = load_data()
 
 # -------------------------- 1. 顶部汇总看板 + 下载备份按钮 --------------------------
 st.subheader("📊 金额汇总")
-# 调整列宽，给下载按钮留空间
 col1, col2, col3, col4, col5 = st.columns([1, 1, 1, 1, 1.2])
 
 # 计算各项金额
@@ -70,9 +69,8 @@ with col5:
 
 st.divider()
 
-# -------------------------- 2. 添加新物品（带自动清空功能） --------------------------
+# -------------------------- 2. 添加新物品 --------------------------
 with st.expander("➕ 添加新愿望", expanded=True):
-    # 核心修改：用 form 包裹，clear_on_submit=True 实现自动清空
     with st.form("add_wish_form", clear_on_submit=True):
         col_name, col_platform = st.columns(2)
         with col_name:
@@ -90,7 +88,6 @@ with st.expander("➕ 添加新愿望", expanded=True):
         
         note = st.text_area("备注（可选）", placeholder="降价提醒、目标时间等...")
         
-        # 提交按钮必须在 form 内部
         submitted = st.form_submit_button("添加到清单", type="primary")
         
         if submitted:
@@ -114,7 +111,7 @@ with st.expander("➕ 添加新愿望", expanded=True):
 
 st.divider()
 
-# -------------------------- 3. 管理愿望清单 --------------------------
+# -------------------------- 3. 管理愿望清单（核心修复部分） --------------------------
 st.subheader("📋 愿望清单管理")
 
 if df.empty:
@@ -127,7 +124,27 @@ else:
             st.info(f"暂无{stage_name}愿望")
             return
         
-        for idx, row in df_tab.iterrows():
+        # 【核心修复】确保索引是连续的，并且我们能追踪到原始行
+        for _, row in df_tab.iterrows():
+            # 找到这一行在原始 df 中的唯一匹配（通过所有列的值匹配，避免索引混乱）
+            # 这里我们用一个更安全的方式：先获取当前行的唯一标识
+            item_name = row["物品名称"]
+            item_price = row["单价"]
+            item_stage = row["购买阶段"]
+            
+            # 在原始 df 中找到对应的索引位置
+            # 为了避免重复，我们结合名称、价格和当前阶段来定位
+            match_mask = (
+                (df["物品名称"] == item_name) & 
+                (df["单价"] == item_price) & 
+                (df["购买阶段"] == item_stage)
+            )
+            
+            if not match_mask.any():
+                continue # 如果找不到匹配项（可能刚被修改过），跳过
+            
+            original_idx = df[match_mask].index[0]
+            
             with st.container(border=True):
                 col_main, col_status, col_stage_switch, col_delete = st.columns([4, 1, 2, 1])
                 
@@ -143,9 +160,10 @@ else:
                         st.caption(f"📝 备注: {row['备注']}")
                 
                 with col_status:
-                    new_status = st.checkbox("已购买", value=row["购买状态"], key=f"status_{idx}")
-                    if new_status != row["购买状态"]:
-                        df.at[idx, "购买状态"] = new_status
+                    # 使用 original_idx 生成唯一的 key
+                    new_status = st.checkbox("已购买", value=bool(row["购买状态"]), key=f"status_{original_idx}")
+                    if new_status != bool(row["购买状态"]):
+                        df.at[original_idx, "购买状态"] = new_status
                         save_data(df)
                         st.rerun()
                 
@@ -154,16 +172,17 @@ else:
                         "调整阶段",
                         ["现阶段", "短期", "长期"],
                         index=["现阶段", "短期", "长期"].index(row["购买阶段"]),
-                        key=f"stage_{idx}"
+                        key=f"stage_{original_idx}"
                     )
                     if new_stage != row["购买阶段"]:
-                        df.at[idx, "购买阶段"] = new_stage
+                        df.at[original_idx, "购买阶段"] = new_stage
                         save_data(df)
                         st.rerun()
                 
                 with col_delete:
-                    if st.button("🗑️", key=f"delete_{idx}"):
-                        df = df.drop(idx).reset_index(drop=True)
+                    if st.button("🗑️", key=f"delete_{original_idx}"):
+                        df.drop(original_idx, inplace=True)
+                        df.reset_index(drop=True, inplace=True)
                         save_data(df)
                         st.rerun()
 
@@ -173,3 +192,4 @@ else:
         display_manage_tab(df[df["购买阶段"] == "短期"], "短期")
     with tab_long:
         display_manage_tab(df[df["购买阶段"] == "长期"], "长期")
+        
