@@ -14,10 +14,17 @@ if not os.path.exists(DATA_FILE):
     ])
     df_empty.to_csv(DATA_FILE, index=False, encoding="utf-8-sig")
 
-# 加载数据
-@st.cache_data(ttl=60)
+# 加载数据（关键：强制重置索引，确保索引唯一且连续）
 def load_data():
-    return pd.read_csv(DATA_FILE, encoding="utf-8-sig")
+    df = pd.read_csv(DATA_FILE, encoding="utf-8-sig")
+    # 确保数据类型正确
+    if not df.empty:
+        df["单价"] = pd.to_numeric(df["单价"], errors="coerce").fillna(0)
+        df["数量"] = pd.to_numeric(df["数量"], errors="coerce").fillna(1)
+        df["单条总价"] = pd.to_numeric(df["单条总价"], errors="coerce").fillna(0)
+        df["购买状态"] = df["购买状态"].fillna(False).astype(bool)
+        df["备注"] = df["备注"].fillna("") # 把空备注变成空字符串，避免报错
+    return df.reset_index(drop=True)
 
 # 保存数据
 def save_data(df):
@@ -111,7 +118,7 @@ with st.expander("➕ 添加新愿望", expanded=True):
 
 st.divider()
 
-# -------------------------- 3. 管理愿望清单（核心修复部分） --------------------------
+# -------------------------- 3. 管理愿望清单（最稳健写法） --------------------------
 st.subheader("📋 愿望清单管理")
 
 if df.empty:
@@ -119,31 +126,17 @@ if df.empty:
 else:
     tab_current, tab_short, tab_long = st.tabs(["📍 现阶段", "⏳ 短期", "🔮 长期"])
     
-    def display_manage_tab(df_tab, stage_name):
-        if df_tab.empty:
-            st.info(f"暂无{stage_name}愿望")
+    def display_manage_tab(target_stage):
+        # 直接在函数内部筛选，不传递副本
+        filtered_df = df[df["购买阶段"] == target_stage]
+        
+        if filtered_df.empty:
+            st.info(f"暂无{target_stage}愿望")
             return
         
-        # 【核心修复】确保索引是连续的，并且我们能追踪到原始行
-        for _, row in df_tab.iterrows():
-            # 找到这一行在原始 df 中的唯一匹配（通过所有列的值匹配，避免索引混乱）
-            # 这里我们用一个更安全的方式：先获取当前行的唯一标识
-            item_name = row["物品名称"]
-            item_price = row["单价"]
-            item_stage = row["购买阶段"]
-            
-            # 在原始 df 中找到对应的索引位置
-            # 为了避免重复，我们结合名称、价格和当前阶段来定位
-            match_mask = (
-                (df["物品名称"] == item_name) & 
-                (df["单价"] == item_price) & 
-                (df["购买阶段"] == item_stage)
-            )
-            
-            if not match_mask.any():
-                continue # 如果找不到匹配项（可能刚被修改过），跳过
-            
-            original_idx = df[match_mask].index[0]
+        # 遍历筛选后的行，但使用原始 df 的索引
+        for idx in filtered_df.index:
+            row = df.loc[idx]
             
             with st.container(border=True):
                 col_main, col_status, col_stage_switch, col_delete = st.columns([4, 1, 2, 1])
@@ -153,17 +146,21 @@ else:
                         st.markdown(f"~~🔴 **{row['物品名称']}**~~ (已购买)")
                     else:
                         st.markdown(f"🔵 **{row['物品名称']}**")
+                    
                     st.caption(f"💴 单价: ¥{row['单价']:.2f} | 数量: {int(row['数量'])} | 总价: ¥{row['单条总价']:.2f}")
-                    if pd.notna(row["购买平台"]) and row["购买平台"]:
+                    
+                    # 安全显示平台
+                    if pd.notna(row["购买平台"]) and str(row["购买平台"]).strip() != "":
                         st.caption(f"🛒 平台: {row['购买平台']}")
-                    if pd.notna(row["备注"]) and row["备注"]:
+                    
+                    # 安全显示备注（关键修复）
+                    if pd.notna(row["备注"]) and str(row["备注"]).strip() != "":
                         st.caption(f"📝 备注: {row['备注']}")
                 
                 with col_status:
-                    # 使用 original_idx 生成唯一的 key
-                    new_status = st.checkbox("已购买", value=bool(row["购买状态"]), key=f"status_{original_idx}")
+                    new_status = st.checkbox("已购买", value=bool(row["购买状态"]), key=f"status_{idx}")
                     if new_status != bool(row["购买状态"]):
-                        df.at[original_idx, "购买状态"] = new_status
+                        df.at[idx, "购买状态"] = new_status
                         save_data(df)
                         st.rerun()
                 
@@ -172,24 +169,23 @@ else:
                         "调整阶段",
                         ["现阶段", "短期", "长期"],
                         index=["现阶段", "短期", "长期"].index(row["购买阶段"]),
-                        key=f"stage_{original_idx}"
+                        key=f"stage_{idx}"
                     )
                     if new_stage != row["购买阶段"]:
-                        df.at[original_idx, "购买阶段"] = new_stage
+                        df.at[idx, "购买阶段"] = new_stage
                         save_data(df)
                         st.rerun()
                 
                 with col_delete:
-                    if st.button("🗑️", key=f"delete_{original_idx}"):
-                        df.drop(original_idx, inplace=True)
+                    if st.button("🗑️", key=f"delete_{idx}"):
+                        df.drop(idx, inplace=True)
                         df.reset_index(drop=True, inplace=True)
                         save_data(df)
                         st.rerun()
 
     with tab_current:
-        display_manage_tab(df[df["购买阶段"] == "现阶段"], "现阶段")
+        display_manage_tab("现阶段")
     with tab_short:
-        display_manage_tab(df[df["购买阶段"] == "短期"], "短期")
+        display_manage_tab("短期")
     with tab_long:
-        display_manage_tab(df[df["购买阶段"] == "长期"], "长期")
-        
+        display_manage_tab("长期")
